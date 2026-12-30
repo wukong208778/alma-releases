@@ -102,7 +102,7 @@ jobs:
           V: ${{ steps.ver.outputs.version }}
           TAG: ${{ steps.ver.outputs.tag }}
         run: |
-          git checkout -B main origin/main
+          git checkout -f -B main origin/main
           cat > download.html <<HTML
           <!doctype html><html><body>
           <a href="https://github.com/${{ github.repository }}/releases/download/$TAG/Alma-$V.apk">Alma $V</a>
