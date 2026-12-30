@@ -55,8 +55,11 @@ jobs:
 
       - name: Inject firebase config, signing key, update source
         if: steps.ver.outputs.exists == 'false'
+        env:
+          GS_JSON: ${{ secrets.ALMA_PUSH_GOOGLE_SERVICES }}
         run: |
-          echo "${{ secrets.ALMA_PUSH_GOOGLE_SERVICES }}" > android-native/app/google-services.json
+          printf '%s\n' "$GS_JSON" > android-native/app/google-services.json
+          python3 -c "import json;json.load(open('android-native/app/google-services.json'));print('google-services.json valid')"
           mkdir -p ~/.config/alma-android
           echo "${{ secrets.KEYSTORE_PROPS }}" > ~/.config/alma-android/keystore.properties
           echo "${{ secrets.KEYSTORE_B64 }}" | base64 -d > ~/.config/alma-android/release.jks
