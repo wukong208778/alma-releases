@@ -58,11 +58,16 @@ jobs:
           mkdir -p ~/.config/alma-android
           echo "${{ secrets.KEYSTORE_PROPS }}" > ~/.config/alma-android/keystore.properties
           echo "${{ secrets.KEYSTORE_B64 }}" | base64 -d > ~/.config/alma-android/release.jks
-          F=android-native/app/src/main/java/me/yetone/alma/support/AppUpdate.kt
-          sed -i 's#https://api.github.com/repos/yetone/alma-releases#https://api.github.com/repos/wukong208778/alma-releases#' $F
-          sed -i 's#https://alma.now/#https://raw.githubusercontent.com/wukong208778/alma-releases/main/download.html#' $F
-          sed -i 's#github\.com/yetone/alma-releases/releases/download/#github\.com/wukong208778/alma-releases/releases/download/#' $F
-          grep -n 'REPO = \|SITE = \|PAGE_APK = ' $F
+          python3 - <<'PYEOF'
+          p = 'android-native/app/src/main/java/me/yetone/alma/support/AppUpdate.kt'
+          s = open(p, encoding='utf-8').read()
+          s = s.replace('api.github.com/repos/yetone/alma-releases', 'api.github.com/repos/wukong208778/alma-releases')
+          s = s.replace('https://alma.now/', 'https://raw.githubusercontent.com/wukong208778/alma-releases/main/download.html')
+          s = s.replace('github\.com/yetone/alma-releases/releases/download/', 'github\.com/wukong208778/alma-releases/releases/download/')
+          open(p, 'w', encoding='utf-8').write(s)
+          PYEOF
+          grep -n 'REPO = \|SITE = \|PAGE_APK = ' android-native/app/src/main/java/me/yetone/alma/support/AppUpdate.kt
+          grep -q 'wukong208778/alma-releases' android-native/app/src/main/java/me/yetone/alma/support/AppUpdate.kt
 
       - name: Build release APK
         if: steps.ver.outputs.exists == 'false'
@@ -80,8 +85,9 @@ jobs:
           OUT=android-native/app/build/outputs/apk/release
           mkdir -p dist
           cp $OUT/app-release.apk dist/Alma-$V.apk
-          if [ -f $OUT/baselineProfiles/0/app-release.dm ]; then cp $OUT/baselineProfiles/0/app-release.dm dist/Alma-$V.dm; fi
-          gh release create "$TAG" dist/Alma-$V.apk dist/Alma-$V.dm \
+          ASSETS="dist/Alma-$V.apk"
+          if [ -f $OUT/baselineProfiles/0/app-release.dm ]; then cp $OUT/baselineProfiles/0/app-release.dm dist/Alma-$V.dm; ASSETS="$ASSETS dist/Alma-$V.dm"; fi
+          gh release create "$TAG" $ASSETS \
             --repo "$GITHUB_REPOSITORY" --title "Alma Android $V" \
             --notes "Selfhosted build of Alma Android $V (versionCode $CODE)."
 
