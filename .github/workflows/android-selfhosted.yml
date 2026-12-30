@@ -1,0 +1,102 @@
+name: Selfhosted Android build
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Sync upstream and read version
+        id: ver
+        run: |
+          git remote add upstream https://github.com/yetone/alma.git || true
+          git fetch upstream main --depth=50
+          git checkout -B build upstream/main
+          V=$(grep -m1 'versionName =' android-native/app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          C=$(grep -m1 'versionCode =' android-native/app/build.gradle.kts | sed -E 's/.*([0-9]+).*/\1/')
+          echo "version=$V" >> $GITHUB_OUTPUT
+          echo "code=$C" >> $GITHUB_OUTPUT
+          echo "tag=android-v$V" >> $GITHUB_OUTPUT
+          if gh release view "android-v$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "exists=true" >> $GITHUB_OUTPUT
+          else
+            echo "exists=false" >> $GITHUB_OUTPUT
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Setup Java 17
+        if: steps.ver.outputs.exists == 'false'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        if: steps.ver.outputs.exists == 'false'
+        uses: android-actions/setup-android@v3
+
+      - name: Install platform
+        if: steps.ver.outputs.exists == 'false'
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" >/dev/null
+
+      - name: Inject firebase config, signing key, update source
+        if: steps.ver.outputs.exists == 'false'
+        run: |
+          echo "${{ secrets.ALMA_PUSH_GOOGLE_SERVICES }}" > android-native/app/google-services.json
+          mkdir -p ~/.config/alma-android
+          echo "${{ secrets.KEYSTORE_PROPS }}" > ~/.config/alma-android/keystore.properties
+          echo "${{ secrets.KEYSTORE_B64 }}" | base64 -d > ~/.config/alma-android/release.jks
+          F=android-native/app/src/main/java/me/yetone/alma/support/AppUpdate.kt
+          sed -i 's#https://api.github.com/repos/yetone/alma-releases#https://api.github.com/repos/wukong208778/alma-releases#' $F
+          sed -i 's#https://alma.now/#https://raw.githubusercontent.com/wukong208778/alma-releases/main/download.html#' $F
+          sed -i 's#github\.com/yetone/alma-releases/releases/download/#github\.com/wukong208778/alma-releases/releases/download/#' $F
+          grep -n 'REPO = \|SITE = \|PAGE_APK = ' $F
+
+      - name: Build release APK
+        if: steps.ver.outputs.exists == 'false'
+        working-directory: android-native
+        run: ./gradlew :app:assembleRelease --console=plain
+
+      - name: Publish release
+        if: steps.ver.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.ver.outputs.version }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          CODE: ${{ steps.ver.outputs.code }}
+        run: |
+          OUT=android-native/app/build/outputs/apk/release
+          mkdir -p dist
+          cp $OUT/app-release.apk dist/Alma-$V.apk
+          if [ -f $OUT/baselineProfiles/0/app-release.dm ]; then cp $OUT/baselineProfiles/0/app-release.dm dist/Alma-$V.dm; fi
+          gh release create "$TAG" dist/Alma-$V.apk dist/Alma-$V.dm \
+            --repo "$GITHUB_REPOSITORY" --title "Alma Android $V" \
+            --notes "Selfhosted build of Alma Android $V (versionCode $CODE)."
+
+      - name: Update download.html on main
+        if: steps.ver.outputs.exists == 'false'
+        env:
+          V: ${{ steps.ver.outputs.version }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          git checkout -B main origin/main
+          cat > download.html <<HTML
+          <!doctype html><html><body>
+          <a href="https://github.com/${{ github.repository }}/releases/download/$TAG/Alma-$V.apk">Alma $V</a>
+          </body></html>
+          HTML
+          git add download.html
+          git -c user.name=github-actions -c user.email=actions@github.com commit -m "download.html: Alma $V" || true
+          git push origin main
